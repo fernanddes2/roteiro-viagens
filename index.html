@@ -145,8 +145,14 @@ function hav(a,b){const R=6371,r=x=>x*Math.PI/180,dl=r(b.lat-a.lat),dn=r(b.lon-a
 function hue(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))%360;return h}
 
 let S=load();
-function load(){try{const s=JSON.parse(localStorage.getItem(K));if(s&&Array.isArray(s.trips))return s}catch{}return{trips:[]}}
-let stT;function save(){localStorage.setItem(K,JSON.stringify(S));const el=$('#status');if(el){el.textContent='Salvo ✓';clearTimeout(stT);stT=setTimeout(()=>el.textContent='',1500)}}
+function load(){try{const s=JSON.parse(localStorage.getItem(K));if(s&&Array.isArray(s.trips)){s.del??={};return s}}catch{}return{trips:[],del:{}}}
+/* marca a hora da última alteração de cada viagem (usado para mesclar entre aparelhos) */
+let snap={};
+const tj=t=>JSON.stringify({...t,upd:0});
+function resnap(){snap={};S.trips.forEach(t=>snap[t.id]=tj(t))}
+function stampTrips(){const now=Date.now();for(const t of S.trips){const j=tj(t);if(snap[t.id]!==j){if(snap[t.id]!==undefined||!t.upd)t.upd=now;snap[t.id]=j}}}
+resnap();
+let stT;function save(){stampTrips();localStorage.setItem(K,JSON.stringify(S));const el=$('#status');if(el){el.textContent='Salvo ✓';clearTimeout(stT);stT=setTimeout(()=>el.textContent='',1500)}schedSync()}
 const ui={tab:'roteiro',mapDay:'all',q:'',results:null,tgt:'ideas'};
 const trip=id=>S.trips.find(t=>t.id===id);
 const cur=()=>trip(location.hash.split('/')[2]);
@@ -203,10 +209,10 @@ function renderHome(){
   killMap();document.title='Roteiros de viagem';
   const ts=[...S.trips].sort((a,b)=>a.start.localeCompare(b.start));
   $('#app').innerHTML=`<header class="top"><div><h1>Roteiros de viagem</h1><p class="sub">Planeje dia a dia, veja tudo no mapa e controle os gastos.</p></div>
-  <div class="row"><span id="status" class="status"></span><button class="btn sec" data-act="theme" title="Alternar tema">◐</button><button class="btn sec" data-act="export">Backup</button><button class="btn sec" data-act="import">Restaurar</button><button class="btn" data-act="new">+ Nova viagem</button></div></header>
+  <div class="row"><span id="status" class="status"></span><button class="btn sec" data-act="sync">${syncLabel()}</button><button class="btn sec" data-act="theme" title="Alternar tema">◐</button><button class="btn sec" data-act="export">Backup</button><button class="btn sec" data-act="import">Restaurar</button><button class="btn" data-act="new">+ Nova viagem</button></div></header>
   ${ts.length?`<div class="trips">${ts.map(t=>{const h=hue(t.id),np=t.days.reduce((s,d)=>s+d.items.length,0);return`<a class="tc" href="#/t/${t.id}"><div class="cv" style="background:linear-gradient(135deg,hsl(${h} 70% 45%),hsl(${(h+40)%360} 75% 55%))"><span>${tripStatus(t)}</span></div><div class="bd"><h2>${esc(t.name)}</h2><div class="mute sm">${esc(t.dest||'')}</div><div class="sm" style="margin-top:6px">${fdate(t.start)} – ${fdate(t.end,{day:'2-digit',month:'short',year:'numeric'})} · ${t.days.length} dia${t.days.length>1?'s':''} · ${np} lugar${np===1?'':'es'}</div></div></a>`}).join('')}</div>`
   :`<div class="card empty-home"><h2>Nenhuma viagem ainda</h2><p class="mute">Crie sua primeira viagem ou abra um exemplo para ver como funciona.</p><div class="row" style="justify-content:center"><button class="btn" data-act="new">+ Nova viagem</button><button class="btn sec" data-act="demo">Ver exemplo (Lisboa)</button></div></div>`}
-  <p class="mute sm" style="margin-top:24px">Os dados ficam salvos neste navegador. Use <b>Backup</b> para guardar uma cópia ou levar para outro aparelho.</p>`;
+  <p class="mute sm" style="margin-top:24px">${Sy.cfg?'Sincronizado com o GitHub: as alterações aparecem nos outros aparelhos conectados.':'Os dados ficam salvos neste navegador. Clique em <b>☁ Sincronizar</b> para usar no celular e no PC, ou use <b>Backup</b>.'}</p>`;
 }
 function tripFields(){return[{k:'name',label:'Nome da viagem',req:true,ph:'Ex.: Férias em Portugal'},{k:'dest',label:'Destino principal',ph:'Ex.: Lisboa, Portugal'},{k:'start',label:'Ida',type:'date',req:true,half:true},{k:'end',label:'Volta',type:'date',req:true,half:true},{k:'people',label:'Viajantes',type:'number',half:true},{k:'currency',label:'Moeda',type:'select',opts:CUR.map(c=>[c,c]),half:true},{k:'budget',label:'Orçamento total (opcional)',type:'number'}]}
 function newTrip(){
@@ -225,7 +231,7 @@ function editTrip(t){
     const destChanged=o.dest!==t.dest;
     Object.assign(t,o,{people:o.people||1,budget:o.budget||0});syncDays(t);save();renderTrip(t);
     if(destChanged){t.bbox=null;locateTrip(t)}
-  },()=>{S.trips=S.trips.filter(x=>x!==t);save();location.hash='#/'});
+  },()=>{S.trips=S.trips.filter(x=>x!==t);S.del[t.id]=Date.now();save();location.hash='#/'});
 }
 function demo(){
   const s=addD(iso(new Date()),45);
@@ -252,7 +258,7 @@ function renderTrip(t){
     initMap(t);
   }
   $('#thead').innerHTML=`<header class="top"><div><a class="back noprint" href="#/">← Minhas viagens</a><h1>${esc(t.name)}</h1><p class="sub">${esc(t.dest||'')}${t.dest?' · ':''}${fdate(t.start)} – ${fdate(t.end,{day:'2-digit',month:'short',year:'numeric'})} · ${t.days.length} dia${t.days.length>1?'s':''} · ${t.people} viajante${t.people>1?'s':''}</p></div>
-  <div class="row noprint"><span id="status" class="status"></span><button class="btn sec" data-act="theme" title="Alternar tema">◐</button><button class="btn sec" data-act="ics" title="Exportar agenda para o calendário">Agenda .ics</button><button class="btn sec" data-act="print">Imprimir</button><button class="btn sec" data-act="edittrip">Editar</button></div></header>`;
+  <div class="row noprint"><span id="status" class="status"></span><button class="btn sec" data-act="sync">${syncLabel()}</button><button class="btn sec" data-act="theme" title="Alternar tema">◐</button><button class="btn sec" data-act="ics" title="Exportar agenda para o calendário">Agenda .ics</button><button class="btn sec" data-act="print">Imprimir</button><button class="btn sec" data-act="edittrip">Editar</button></div></header>`;
   const tabs=[['roteiro','Roteiro'],['reservas','Reservas'],['orcamento','Orçamento'],['checklist','Checklist'],['notas','Notas']];
   $('#tabs').innerHTML=tabs.map(([k,l])=>`<a href="#/t/${t.id}/${k}"${ui.tab===k?' aria-current="page"':''}>${l}</a>`).join('');
   renderPanel(t);renderChips(t);drawMap(t,false);
@@ -384,15 +390,91 @@ function icsText(t){
 }
 function importFile(file){
   const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!Array.isArray(d.trips))throw 0;
-    let n=0;d.trips.forEach(t=>{if(!t.id||!t.start||!t.end)return;t.days??=[];t.ideas??=[];t.res??=[];t.exp??=[];t.check??=[];t.notes??='';const i=S.trips.findIndex(x=>x.id===t.id);if(i>=0)S.trips[i]=t;else S.trips.push(t);n++});
+    let n=0;d.trips.forEach(t=>{if(!t.id||!t.start||!t.end)return;t.days??=[];t.ideas??=[];t.res??=[];t.exp??=[];t.check??=[];t.notes??='';t.upd=Date.now();delete S.del[t.id];const i=S.trips.findIndex(x=>x.id===t.id);if(i>=0)S.trips[i]=t;else S.trips.push(t);n++});
     save();route();alert(n+' viagem(ns) restaurada(s).')}catch{alert('Arquivo inválido.')}};r.readAsText(file);
 }
+
+/* ---------- sincronização (repositório privado no GitHub) ---------- */
+const SK='roteiros.sync',DEF_REPO='fernanddes2/roteiro-viagens-dados',FILE='dados.json';
+const Sy={cfg:(()=>{try{return JSON.parse(localStorage.getItem(SK))}catch{return null}})(),busy:false,again:false,state:'off',msg:'',t:null,last:0,view:false};
+const gh=(path,opt={})=>fetch('https://api.github.com/repos/'+Sy.cfg.repo+path,{cache:'no-store',...opt,headers:{Authorization:'Bearer '+Sy.cfg.token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}});
+const b64e=s=>{const b=new TextEncoder().encode(s);let x='';for(let i=0;i<b.length;i+=0x8000)x+=String.fromCharCode(...b.subarray(i,i+0x8000));return btoa(x)};
+const b64d=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0)));
+const ghErr=s=>({401:'Token inválido ou expirado.',403:'O token não tem permissão de escrita (Contents: Read and write).',404:'Repositório não encontrado ou o token não tem acesso a ele.'}[s]||'Erro do GitHub ('+s+').');
+function merge(a,b){
+  const del={};for(const d of[a.del||{},b.del||{}])for(const[k,v]of Object.entries(d))del[k]=Math.max(del[k]||0,v);
+  const m=new Map();for(const t of[...(a.trips||[]),...(b.trips||[])]){const o=m.get(t.id);if(!o||(t.upd||0)>(o.upd||0))m.set(t.id,t)}
+  const trips=[...m.values()].filter(t=>!(del[t.id]>=(t.upd||0))).sort((x,y)=>x.id.localeCompare(y.id));
+  return{trips,del:Object.fromEntries(Object.entries(del).sort())};
+}
+const canon=d=>JSON.stringify(merge(d,{}));
+function setSync(st,msg=''){Sy.state=st;Sy.msg=msg;if(st==='ok')Sy.last=Date.now();paintSync()}
+function syncLabel(){if(!Sy.cfg)return'☁ Sincronizar';return{busy:'☁ Sincronizando…',ok:'☁ Sincronizado',err:'⚠ Erro ao sincronizar'}[Sy.state]||'☁ Conectado'}
+function paintSync(){$$('[data-act=sync]').forEach(b=>{b.textContent=syncLabel();b.title=Sy.msg||(Sy.cfg?'Sincronizado com '+Sy.cfg.repo:'Sincronizar entre aparelhos');b.classList.toggle('r',Sy.state==='err')})}
+function schedSync(){if(!Sy.cfg)return;clearTimeout(Sy.t);Sy.t=setTimeout(sync,1500)}
+function busyUI(){const a=document.activeElement;return $('#dlg').open||(a&&a.matches('input:not([type=checkbox]),textarea,select'))}
+function viewUpdate(){if(busyUI()){Sy.view=true;return}Sy.view=false;const t=cur();if(location.hash.startsWith('#/t/')&&!t)location.hash='#/';else route()}
+document.addEventListener('focusout',()=>setTimeout(()=>{if(Sy.view&&!busyUI())viewUpdate()},0));
+$('#dlg').addEventListener('close',()=>{if(Sy.view)setTimeout(viewUpdate,0)});
+async function sync(){
+  if(!Sy.cfg)return;if(Sy.busy){Sy.again=true;return}
+  Sy.busy=true;clearTimeout(Sy.t);setSync('busy');
+  try{
+    for(let k=0;;k++){
+      const r=await gh('/contents/'+FILE);let remote={trips:[],del:{}},sha=null;
+      if(r.ok){const j=await r.json();sha=j.sha;remote=JSON.parse(b64d(j.content||''));}
+      else if(r.status!==404)throw new Error(ghErr(r.status));
+      const m=merge(S,remote);
+      if(canon(S)!==JSON.stringify(m)){S.trips=m.trips;S.del=m.del;resnap();localStorage.setItem(K,JSON.stringify(S));viewUpdate()}
+      if(sha&&canon(remote)===JSON.stringify(m)){setSync('ok');break}
+      const p=await gh('/contents/'+FILE,{method:'PUT',body:JSON.stringify({message:'Atualiza roteiros',content:b64e(JSON.stringify(m)),...(sha?{sha}:{})})});
+      if(p.ok){setSync('ok');break}
+      if((p.status===409||p.status===422)&&k<3)continue;
+      throw new Error(ghErr(p.status));
+    }
+  }catch(e){setSync('err',e.message||'Sem conexão.')}
+  finally{Sy.busy=false;if(Sy.again){Sy.again=false;sync()}}
+}
+function syncDialog(){
+  const d=$('#dlg'),c=Sy.cfg;
+  d.innerHTML=`<form><h2>Sincronizar entre aparelhos</h2>
+  <p class="sm" style="grid-column:1/-1;margin:0">Os roteiros ficam guardados no seu repositório privado do GitHub. Em cada aparelho (PC, celular) você cola o token uma vez.</p>
+  ${c?`<p class="sm" style="grid-column:1/-1;margin:0">Status: <b>${esc(syncLabel())}</b>${Sy.msg?` · <span class="r">${esc(Sy.msg)}</span>`:''}${Sy.last?` · última vez às ${new Date(Sy.last).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`:''}</p>`:
+  `<details style="grid-column:1/-1" open><summary class="sm"><b>Como criar o token (uma vez só)</b></summary><ol class="sm" style="margin:8px 0 0;padding-left:20px">
+  <li>Abra <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → Fine-grained token</a>.</li>
+  <li>Nome: “Roteiros”. Expiração: a que preferir (ex.: 1 ano).</li>
+  <li>Repository access: <b>Only select repositories</b> → <b>roteiro-viagens-dados</b>.</li>
+  <li>Permissions → Repository → <b>Contents: Read and write</b>.</li>
+  <li>Gere o token e cole abaixo. Guarde-o num gerenciador de senhas para usar no celular.</li></ol></details>`}
+  ${field({k:'repo',label:'Repositório dos dados'},c?c.repo:DEF_REPO)}
+  ${c?'':field({k:'token',label:'Token',type:'password',req:true,ph:'github_pat_…'})}
+  <p class="mute sm" style="grid-column:1/-1;margin:0">O token fica salvo só neste navegador e só dá acesso a esse repositório.</p>
+  <div class="fend">${c?'<button type="button" class="btn danger" data-x="off">Desconectar</button>':''}<span class="sp"></span><button type="button" class="btn sec" data-x="cancel">Fechar</button>${c?'<button type="button" class="btn" data-x="now">Sincronizar agora</button>':'<button class="btn">Conectar</button>'}</div></form>`;
+  const fm=d.querySelector('form');
+  d.querySelector('[data-x=cancel]').onclick=()=>d.close();
+  if(c){
+    d.querySelector('[data-x=off]').onclick=()=>{if(confirm('Desconectar este aparelho? Os roteiros continuam salvos aqui e no GitHub.')){localStorage.removeItem(SK);Sy.cfg=null;setSync('off');d.close()}};
+    d.querySelector('[data-x=now]').onclick=async()=>{await sync();syncDialog()};
+  }else fm.onsubmit=async e=>{
+    e.preventDefault();const repo=fm.elements.repo.value.trim().replace(/^https:\/\/github\.com\//,'').replace(/\/$/,''),token=fm.elements.token.value.trim();
+    const btn=fm.querySelector('button:not([type])');btn.disabled=true;btn.textContent='Conectando…';
+    Sy.cfg={repo,token};
+    try{const r=await gh('');if(!r.ok)throw new Error(ghErr(r.status));const j=await r.json();if(j.permissions&&!j.permissions.push)throw new Error(ghErr(403));
+      if(!j.private&&!confirm('Esse repositório é PÚBLICO: qualquer pessoa veria seus roteiros. Continuar mesmo assim?'))throw new Error('Use um repositório privado.');
+      localStorage.setItem(SK,JSON.stringify(Sy.cfg));d.close();await sync();
+      if(Sy.state==='ok')alert('Pronto! Este aparelho está sincronizado.');
+    }catch(err){Sy.cfg=null;btn.disabled=false;btn.textContent='Conectar';alert(err.message||'Não foi possível conectar.')}
+  };
+  d.showModal();
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-Sy.last>15000)sync()});
+setInterval(()=>{if(document.visibilityState==='visible')sync()},60000);
 
 /* ---------- events ---------- */
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,t=cur(),id=b.dataset.id;
   switch(a){
-    case'new':return newTrip();case'demo':return demo();case'theme':return toggleTheme();
+    case'sync':return syncDialog();case'new':return newTrip();case'demo':return demo();case'theme':return toggleTheme();
     case'export':return download(`roteiros-backup-${iso(new Date())}.json`,JSON.stringify(S,null,1),'application/json');
     case'import':return $('#file').click();
     case'edittrip':return editTrip(t);case'print':return print();
@@ -452,7 +534,7 @@ function route(){
 }
 addEventListener('hashchange',route);
 addEventListener('storage',e=>{if(e.key===K){S=load();route()}});
-route();
+route();sync();
 </script>
 </body>
 </html>
